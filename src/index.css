@@ -1,0 +1,115 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-surface: #050b1a;
+  --color-on-surface: #edf0ff;
+  --color-surface-container: #0a1628;
+  --color-on-surface-container: #edf0ff;
+  --color-surface-container-high: #151b2b;
+  --color-on-surface-container-high: #dce2f8;
+  --color-surface-variant: #111d22;
+  --color-on-surface-variant: #a5abbf;
+
+  --color-cyan-accent: #00d4ff;
+  --color-on-cyan-accent: #001f27;
+  --color-cyan-container: #003642;
+  --color-on-cyan-container: #b4ebff;
+
+  --color-electric-blue: #2563eb;
+  --color-on-electric-blue: #ffffff;
+  --color-electric-blue-container: #002a78;
+  --color-on-electric-blue-container: #dbe1ff;
+
+  --color-outline: #2a3041;
+  --color-outline-variant: #263237;
+
+  --color-success: #26c289;
+  --color-on-success: #002113;
+  --color-success-container: #003824;
+  --color-on-success-container: #6ffbbe;
+
+  --color-warning: #ee9800;
+  --color-on-warning: #2a1700;
+  --color-warning-container: #472a00;
+  --color-on-warning-container: #ffddb8;
+
+  --color-error: #ff5451;
+  --color-on-error: #410004;
+  --color-error-container: #68000a;
+  --color-on-error-container: #ffdad7;
+
+  --font-display: "Red Hat Text", sans-serif;
+  --font-headline: "Red Hat Text", sans-serif;
+  --font-title: "Red Hat Text", sans-serif;
+  --font-body: "Instrument Sans", sans-serif;
+  --font-label: "Instrument Sans", sans-serif;
+  --font-mono: "Red Hat Mono", monospace;
+
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 16px;
+  --spacing-gutter-lg: 24px;
+  --spacing-gutter-xl: 32px;
+  --spacing-section: 80px;
+}
+
+@layer base {
+  html {
+    background-color: #050b1a;
+    color: #edf0ff;
+    font-family: "Instrument Sans", sans-serif;
+  }
+
+  button:not(:disabled),
+  a[href],
+  summary {
+    cursor: pointer;
+  }
+}
+
+.network-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(42, 48, 65, 0.28) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(42, 48, 65, 0.28) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+@keyframes radar-sweep {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.radar-sweep-arm {
+  transform-origin: 200px 150px;
+  animation: radar-sweep 12s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radar-sweep-arm {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+/* Custom subtle dark scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #050b1a;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a3041;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3a4258;
+}
