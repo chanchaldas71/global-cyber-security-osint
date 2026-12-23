@@ -113,3 +113,25 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #3a4258;
 }
+
+/* Clean print / Save as PDF styling for case & overview reports */
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 11pt;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+}

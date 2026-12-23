@@ -1,55 +1,76 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
-import { CaseDossierDrawer } from './components/CaseDossierDrawer';
-import { CreateRecordModal } from './components/CreateRecordModal';
+import {
+  buildNewInvestigationCase,
+  CaseFormModal,
+  type CaseFormData,
+} from './components/CaseFormModal';
 import { Header, type ActiveView } from './components/Header';
 import { Homepage } from './components/Homepage';
 import { IntakeModal } from './components/IntakeModal';
 import { InvestigationDashboard } from './components/InvestigationDashboard';
+import { PrintReportView } from './components/PrintReportView';
 import { ServiceDetailModal } from './components/ServiceDetailModal';
+import { SERVICES } from './data/osintData';
 import type {
-  CaseFinding,
-  CasePriorityRisk,
+  ActivityEvent,
+  CasePriority,
+  CaseRisk,
   CaseStatus,
+  EvidenceItem,
   InvestigationCase,
   ServiceId,
   ServiceItem,
 } from './types';
+import {
+  buildWorkspaceBackup,
+  clearWorkspaceStorage,
+  loadWorkspaceFromStorage,
+  nowIsoTimestamp,
+  saveWorkspaceToStorage,
+  todayDateString,
+} from './utils/workspaceStorage';
 
-const STORAGE_KEY = 'abhijit_osint_workspace_v2';
-
-function loadLocalRecords(): InvestigationCase[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed as InvestigationCase[];
-    }
-    return [];
-  } catch {
-    return [];
-  }
+function prependActivity(
+  events: ActivityEvent[],
+  category: ActivityEvent['category'],
+  message: string,
+  timestamp: string
+): ActivityEvent[] {
+  const entry: ActivityEvent = {
+    id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    category,
+    message,
+    timestamp,
+  };
+  return [entry, ...events];
 }
 
 export default function App() {
-  const [cases, setCases] = useState<InvestigationCase[]>(loadLocalRecords);
-  const [activeView, setActiveView] = useState<ActiveView>('home');
-  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
+  const [initialLoad] = useState(loadWorkspaceFromStorage);
+  const [cases, setCases] = useState<InvestigationCase[]>(initialLoad.cases);
+  const [storageWarning, setStorageWarning] = useState<string | null>(
+    initialLoad.storageWarning
+  );
 
+  const [activeView, setActiveView] = useState<ActiveView>('home');
   const [selectedService, setSelectedService] = useState<ServiceItem | null>(null);
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [intakeDefaultServiceId, setIntakeDefaultServiceId] =
     useState<ServiceId>('background-check');
-  const [createRecordOpen, setCreateRecordOpen] = useState(false);
+
+  const [caseFormOpen, setCaseFormOpen] = useState(false);
+  const [editingCase, setEditingCase] = useState<InvestigationCase | null>(null);
+
+  const [printState, setPrintState] = useState<{
+    mode: 'overview' | 'case';
+    selectedCase: InvestigationCase | null;
+  }>({ mode: 'overview', selectedCase: null });
+
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cases));
-    } catch {
-      // Ignore storage quota errors
-    }
+    saveWorkspaceToStorage(cases);
   }, [cases]);
 
   useEffect(() => {
@@ -61,11 +82,6 @@ export default function App() {
   const showToast = (msg: string) => {
     setToastMessage(msg);
   };
-
-  const selectedCase = useMemo(
-    () => cases.find((c) => c.id === selectedCaseId) ?? null,
-    [cases, selectedCaseId]
-  );
 
   const scrollToSection = (sectionId: string) => {
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -84,8 +100,8 @@ export default function App() {
 
   const handleNavigate = (view: ActiveView, sectionId?: string) => {
     setActiveView(view);
+    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (view === 'dashboard') {
-      const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
       return;
     }
@@ -93,7 +109,6 @@ export default function App() {
     if (sectionId) {
       scrollToSection(sectionId);
     } else {
-      const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
     }
   };
@@ -109,118 +124,442 @@ export default function App() {
     setIntakeOpen(true);
   };
 
-  const handleCreateRecord = (record: InvestigationCase) => {
-    setCases((prev) => [record, ...prev]);
-    setSelectedCaseId(record.id);
-    showToast(`Local record ${record.id} created.`);
+  const handleOpenNewCase = () => {
+    setEditingCase(null);
+    setCaseFormOpen(true);
   };
 
-  const handleUpdateStatus = (caseId: string, status: CaseStatus) => {
-    const today = new Date().toISOString().slice(0, 10);
+  const handleOpenEditCase = (investigation: InvestigationCase) => {
+    setEditingCase(investigation);
+    setCaseFormOpen(true);
+  };
+
+  const handleSaveCase = (data: CaseFormData, existingId?: string) => {
+    if (!existingId) {
+      const created = buildNewInvestigationCase(data);
+      setCases((prev) => [created, ...prev]);
+      showToast(`Case ${created.id} created.`);
+      return;
+    }
+
+    const now = nowIsoTimestamp();
+    const service = SERVICES.find((s) => s.id === data.category) ?? SERVICES[0];
+
     setCases((prev) =>
-      prev.map((c) => (c.id === caseId ? { ...c, status, updatedAt: today } : c))
+      prev.map((c) => {
+        if (c.id !== existingId) return c;
+        const changes: string[] = [];
+        if (c.title !== data.title) changes.push('title');
+        if (c.status !== data.status) changes.push(`status (${c.status} -> ${data.status})`);
+        if (c.risk !== data.risk) changes.push(`risk (${c.risk} -> ${data.risk})`);
+        if (c.priority !== data.priority) changes.push(`priority (${c.priority} -> ${data.priority})`);
+        if (c.dueDate !== data.dueDate) changes.push('due date');
+        if (c.summary !== data.summary) changes.push('summary');
+
+        const summaryNote =
+          changes.length > 0 ? `Edited case (${changes.join(', ')})` : 'Case metadata saved';
+
+        return {
+          ...c,
+          title: data.title,
+          clientRef: data.clientRef,
+          category: service.id,
+          categoryLabel: service.title,
+          status: data.status,
+          risk: data.risk,
+          priority: data.priority,
+          region: data.region,
+          dueDate: data.dueDate,
+          tags: data.tags,
+          summary: data.summary,
+          updatedAt: now,
+          activity: prependActivity(c.activity, 'case', summaryNote, now),
+        };
+      })
     );
-    showToast(`Local status updated to ${status}.`);
+    showToast(`Case ${existingId} updated.`);
   };
 
-  const handleUpdatePriorityRisk = (caseId: string, priorityRisk: CasePriorityRisk) => {
-    const today = new Date().toISOString().slice(0, 10);
-    setCases((prev) =>
-      prev.map((c) => (c.id === caseId ? { ...c, priorityRisk, updatedAt: today } : c))
-    );
-    showToast(`Priority/risk label updated to ${priorityRisk}.`);
+  const handleDuplicateCase = (source: InvestigationCase) => {
+    const now = nowIsoTimestamp();
+    const datePart = todayDateString().replace(/-/g, '');
+    const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+    const duplicateId = `CASE-${datePart}-${rand}`;
+
+    const duplicated: InvestigationCase = {
+      ...source,
+      id: duplicateId,
+      title: `${source.title} (Copy)`,
+      status: 'New',
+      createdAt: now,
+      updatedAt: now,
+      checklist: source.checklist.map((item) => ({
+        ...item,
+        id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      })),
+      evidence: source.evidence.map((ev) => ({
+        ...ev,
+        id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      })),
+      notes: source.notes.map((n) => ({
+        ...n,
+        id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      })),
+      activity: [
+        {
+          id: `act-${Date.now()}`,
+          category: 'case',
+          message: `Duplicated from ${source.id}`,
+          timestamp: now,
+        },
+      ],
+    };
+
+    setCases((prev) => [duplicated, ...prev]);
+    showToast(`Duplicated case as ${duplicateId}.`);
   };
 
-  const handleToggleFindingVerified = (caseId: string, findingId: string) => {
-    const today = new Date().toISOString().slice(0, 10);
+  const handleDeleteCase = (caseId: string) => {
+    setCases((prev) => prev.filter((c) => c.id !== caseId));
+    showToast(`Case ${caseId} deleted.`);
+  };
+
+  const handleChangeStatus = (caseId: string, status: CaseStatus) => {
+    const now = nowIsoTimestamp();
     setCases((prev) =>
       prev.map((c) =>
         c.id === caseId
           ? {
               ...c,
-              updatedAt: today,
-              findings: c.findings.map((f) =>
-                f.id === findingId ? { ...f, verified: !f.verified } : f
+              status,
+              updatedAt: now,
+              activity: prependActivity(
+                c.activity,
+                'status',
+                `Status changed from ${c.status} to ${status}`,
+                now
               ),
             }
           : c
       )
     );
+    showToast(`Status updated to ${status}.`);
   };
 
-  const handleAddFinding = (
-    caseId: string,
-    finding: Omit<CaseFinding, 'id' | 'timestamp'>
-  ) => {
-    const today = new Date().toISOString().slice(0, 10);
-    const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const handleChangeRisk = (caseId: string, risk: CaseRisk) => {
+    const now = nowIsoTimestamp();
     setCases((prev) =>
       prev.map((c) =>
         c.id === caseId
           ? {
               ...c,
-              updatedAt: today,
-              findings: [
-                {
-                  ...finding,
-                  id: `item-${Date.now()}`,
-                  timestamp,
-                },
-                ...c.findings,
-              ],
+              risk,
+              updatedAt: now,
+              activity: prependActivity(
+                c.activity,
+                'status',
+                `Risk changed from ${c.risk} to ${risk}`,
+                now
+              ),
             }
           : c
       )
     );
-    showToast('Checklist item added.');
+    showToast(`Risk updated to ${risk}.`);
+  };
+
+  const handleChangePriority = (caseId: string, priority: CasePriority) => {
+    const now = nowIsoTimestamp();
+    setCases((prev) =>
+      prev.map((c) =>
+        c.id === caseId
+          ? {
+              ...c,
+              priority,
+              updatedAt: now,
+              activity: prependActivity(
+                c.activity,
+                'status',
+                `Priority changed from ${c.priority} to ${priority}`,
+                now
+              ),
+            }
+          : c
+      )
+    );
+    showToast(`Priority updated to ${priority}.`);
+  };
+
+  const handleAddChecklistItem = (caseId: string, text: string) => {
+    const now = nowIsoTimestamp();
+    setCases((prev) =>
+      prev.map((c) =>
+        c.id === caseId
+          ? {
+              ...c,
+              updatedAt: now,
+              checklist: [
+                ...c.checklist,
+                {
+                  id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  text,
+                  completed: false,
+                  createdAt: now,
+                },
+              ],
+              activity: prependActivity(
+                c.activity,
+                'checklist',
+                `Added checklist task: "${text}"`,
+                now
+              ),
+            }
+          : c
+      )
+    );
+    showToast('Checklist task added.');
+  };
+
+  const handleToggleChecklistItem = (caseId: string, itemId: string) => {
+    const now = nowIsoTimestamp();
+    setCases((prev) =>
+      prev.map((c) => {
+        if (c.id !== caseId) return c;
+        const target = c.checklist.find((i) => i.id === itemId);
+        if (!target) return c;
+        const nextCompleted = !target.completed;
+        return {
+          ...c,
+          updatedAt: now,
+          checklist: c.checklist.map((i) =>
+            i.id === itemId ? { ...i, completed: nextCompleted } : i
+          ),
+          activity: prependActivity(
+            c.activity,
+            'checklist',
+            `${nextCompleted ? 'Completed' : 'Reopened'} task: "${target.text}"`,
+            now
+          ),
+        };
+      })
+    );
+  };
+
+  const handleDeleteChecklistItem = (caseId: string, itemId: string) => {
+    const now = nowIsoTimestamp();
+    setCases((prev) =>
+      prev.map((c) => {
+        if (c.id !== caseId) return c;
+        const target = c.checklist.find((i) => i.id === itemId);
+        return {
+          ...c,
+          updatedAt: now,
+          checklist: c.checklist.filter((i) => i.id !== itemId),
+          activity: prependActivity(
+            c.activity,
+            'checklist',
+            `Removed checklist task: "${target?.text ?? 'Task'}"`,
+            now
+          ),
+        };
+      })
+    );
+    showToast('Checklist task removed.');
   };
 
   const handleAddNote = (caseId: string, text: string) => {
-    const today = new Date().toISOString().slice(0, 10);
-    const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+    const now = nowIsoTimestamp();
     setCases((prev) =>
       prev.map((c) =>
         c.id === caseId
           ? {
               ...c,
-              updatedAt: today,
-              notes: [{ id: `note-${Date.now()}`, text, timestamp }, ...c.notes],
+              updatedAt: now,
+              notes: [
+                {
+                  id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  text,
+                  timestamp: now,
+                },
+                ...c.notes,
+              ],
+              activity: prependActivity(c.activity, 'note', 'Added analyst note', now),
             }
           : c
       )
     );
-    showToast('Local note saved.');
+    showToast('Note saved.');
   };
 
-  const handleDeleteCase = (caseId: string) => {
-    setCases((prev) => prev.filter((c) => c.id !== caseId));
-    setSelectedCaseId(null);
-    showToast(`Local record ${caseId} deleted.`);
+  const handleDeleteNote = (caseId: string, noteId: string) => {
+    const now = nowIsoTimestamp();
+    setCases((prev) =>
+      prev.map((c) =>
+        c.id === caseId
+          ? {
+              ...c,
+              updatedAt: now,
+              notes: c.notes.filter((n) => n.id !== noteId),
+              activity: prependActivity(c.activity, 'note', 'Deleted analyst note', now),
+            }
+          : c
+      )
+    );
+    showToast('Note deleted.');
   };
 
-  const handleResetLocalData = () => {
-    setCases([]);
-    setSelectedCaseId(null);
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage removal errors
-    }
-    showToast('All local workspace records cleared.');
+  const handleAddEvidence = (
+    caseId: string,
+    evidence: Omit<EvidenceItem, 'id' | 'createdAt' | 'updatedAt'>
+  ) => {
+    const now = nowIsoTimestamp();
+    setCases((prev) =>
+      prev.map((c) =>
+        c.id === caseId
+          ? {
+              ...c,
+              updatedAt: now,
+              evidence: [
+                {
+                  ...evidence,
+                  id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  createdAt: now,
+                  updatedAt: now,
+                },
+                ...c.evidence,
+              ],
+              activity: prependActivity(
+                c.activity,
+                'evidence',
+                `Added evidence entry: "${evidence.title}"`,
+                now
+              ),
+            }
+          : c
+      )
+    );
+    showToast('Evidence entry added.');
   };
 
-  const handleExportCase = (investigation: InvestigationCase) => {
-    const payload = JSON.stringify(investigation, null, 2);
+  const handleUpdateEvidence = (
+    caseId: string,
+    evidenceId: string,
+    evidence: Omit<EvidenceItem, 'id' | 'createdAt' | 'updatedAt'>
+  ) => {
+    const now = nowIsoTimestamp();
+    setCases((prev) =>
+      prev.map((c) =>
+        c.id === caseId
+          ? {
+              ...c,
+              updatedAt: now,
+              evidence: c.evidence.map((ev) =>
+                ev.id === evidenceId ? { ...ev, ...evidence, updatedAt: now } : ev
+              ),
+              activity: prependActivity(
+                c.activity,
+                'evidence',
+                `Updated evidence entry: "${evidence.title}"`,
+                now
+              ),
+            }
+          : c
+      )
+    );
+    showToast('Evidence entry updated.');
+  };
+
+  const handleDeleteEvidence = (caseId: string, evidenceId: string) => {
+    const now = nowIsoTimestamp();
+    setCases((prev) =>
+      prev.map((c) => {
+        if (c.id !== caseId) return c;
+        const target = c.evidence.find((ev) => ev.id === evidenceId);
+        return {
+          ...c,
+          updatedAt: now,
+          evidence: c.evidence.filter((ev) => ev.id !== evidenceId),
+          activity: prependActivity(
+            c.activity,
+            'evidence',
+            `Removed evidence entry: "${target?.title ?? 'Entry'}"`,
+            now
+          ),
+        };
+      })
+    );
+    showToast('Evidence entry removed.');
+  };
+
+  const triggerJsonDownload = (data: unknown, filename: string) => {
+    const payload = JSON.stringify(data, null, 2);
     const blob = new Blob([payload], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `${investigation.id.toLowerCase()}.json`;
+    anchor.download = filename;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportCaseJson = (investigation: InvestigationCase) => {
+    triggerJsonDownload(investigation, `${investigation.id.toLowerCase()}.json`);
     showToast(`Exported ${investigation.id}.json.`);
+  };
+
+  const handleExportAllJson = () => {
+    const backup = buildWorkspaceBackup(cases);
+    triggerJsonDownload(
+      backup,
+      `abhijit-investigation-dashboard-${todayDateString()}.json`
+    );
+    showToast(`Exported ${cases.length} local ${cases.length === 1 ? 'case' : 'cases'}.`);
+  };
+
+  const handleImportCases = (imported: InvestigationCase[], mode: 'replace' | 'merge') => {
+    if (mode === 'replace') {
+      setCases(imported);
+      showToast(`Replaced workspace with ${imported.length} imported case(s).`);
+      return;
+    }
+
+    setCases((prev) => {
+      const existingIds = new Set(prev.map((c) => c.id));
+      const mergedIncoming = imported.map((item) => {
+        if (!existingIds.has(item.id)) {
+          existingIds.add(item.id);
+          return item;
+        }
+        const freshId = `${item.id}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+        existingIds.add(freshId);
+        return { ...item, id: freshId };
+      });
+      return [...mergedIncoming, ...prev];
+    });
+    showToast(`Merged ${imported.length} imported case(s) into workspace.`);
+  };
+
+  const handleClearAllLocalData = () => {
+    setCases([]);
+    clearWorkspaceStorage();
+    showToast('All local workspace data cleared.');
+  };
+
+  const handlePrintReport = (
+    mode: 'overview' | 'case',
+    selectedCase?: InvestigationCase
+  ) => {
+    setPrintState({
+      mode,
+      selectedCase: selectedCase ?? null,
+    });
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        window.print();
+      }, 60);
+    });
   };
 
   return (
@@ -233,26 +572,54 @@ export default function App() {
 
       <main className="flex-1">
         {activeView === 'home' ? (
-          <Homepage
-            localWorkspaceCount={cases.length}
-            onOpenDashboard={handleOpenDashboard}
-            onSelectService={(service) => setSelectedService(service)}
-            onOpenIntake={() => handleOpenIntake()}
-            onScrollToSection={scrollToSection}
-          />
+          <div className="no-print">
+            <Homepage
+              localWorkspaceCount={cases.length}
+              onOpenDashboard={handleOpenDashboard}
+              onSelectService={(service) => setSelectedService(service)}
+              onOpenIntake={() => handleOpenIntake()}
+              onScrollToSection={scrollToSection}
+            />
+          </div>
         ) : (
-          <InvestigationDashboard
-            cases={cases}
-            onBackHome={() => handleNavigate('home', 'home')}
-            onOpenCreateRecord={() => setCreateRecordOpen(true)}
-            onSelectCase={(caseId) => setSelectedCaseId(caseId)}
-            onExportCase={handleExportCase}
-            onResetLocalData={handleResetLocalData}
-          />
+          <>
+            <InvestigationDashboard
+              cases={cases}
+              storageWarning={storageWarning}
+              onDismissStorageWarning={() => setStorageWarning(null)}
+              onBackHome={() => handleNavigate('home', 'home')}
+              onOpenNewCase={handleOpenNewCase}
+              onOpenEditCase={handleOpenEditCase}
+              onDuplicateCase={handleDuplicateCase}
+              onDeleteCase={handleDeleteCase}
+              onChangeStatus={handleChangeStatus}
+              onChangeRisk={handleChangeRisk}
+              onChangePriority={handleChangePriority}
+              onAddChecklistItem={handleAddChecklistItem}
+              onToggleChecklistItem={handleToggleChecklistItem}
+              onDeleteChecklistItem={handleDeleteChecklistItem}
+              onAddNote={handleAddNote}
+              onDeleteNote={handleDeleteNote}
+              onAddEvidence={handleAddEvidence}
+              onUpdateEvidence={handleUpdateEvidence}
+              onDeleteEvidence={handleDeleteEvidence}
+              onExportCaseJson={handleExportCaseJson}
+              onExportAllJson={handleExportAllJson}
+              onImportCases={handleImportCases}
+              onClearAllLocalData={handleClearAllLocalData}
+              onPrintReport={handlePrintReport}
+            />
+
+            <PrintReportView
+              mode={printState.mode}
+              cases={cases}
+              selectedCase={printState.selectedCase}
+            />
+          </>
         )}
       </main>
 
-      {/* Dialogs & Drawers */}
+      {/* Dialogs */}
       <ServiceDetailModal
         service={selectedService}
         onClose={() => setSelectedService(null)}
@@ -268,22 +635,14 @@ export default function App() {
         onClose={() => setIntakeOpen(false)}
       />
 
-      <CreateRecordModal
-        isOpen={createRecordOpen}
-        onClose={() => setCreateRecordOpen(false)}
-        onCreateRecord={handleCreateRecord}
-      />
-
-      <CaseDossierDrawer
-        investigation={selectedCase}
-        onClose={() => setSelectedCaseId(null)}
-        onUpdateStatus={handleUpdateStatus}
-        onUpdatePriorityRisk={handleUpdatePriorityRisk}
-        onToggleFindingVerified={handleToggleFindingVerified}
-        onAddFinding={handleAddFinding}
-        onAddNote={handleAddNote}
-        onDeleteCase={handleDeleteCase}
-        onExportCase={handleExportCase}
+      <CaseFormModal
+        isOpen={caseFormOpen}
+        editingCase={editingCase}
+        onClose={() => {
+          setCaseFormOpen(false);
+          setEditingCase(null);
+        }}
+        onSaveCase={handleSaveCase}
       />
 
       {/* Feedback Toast */}
@@ -291,7 +650,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-6 right-6 z-[60] flex items-center gap-2.5 px-4 py-3 rounded-md bg-surface-container-high border border-cyan-accent/40 text-on-surface text-[13px] font-semibold"
+          className="fixed bottom-6 right-6 z-[60] flex items-center gap-2.5 px-4 py-3 rounded-md bg-surface-container-high border border-cyan-accent/40 text-on-surface text-[13px] font-semibold no-print"
         >
           <CheckCircle2 className="w-4 h-4 text-cyan-accent shrink-0" aria-hidden="true" />
           <span>{toastMessage}</span>

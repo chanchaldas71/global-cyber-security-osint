@@ -18,7 +18,7 @@ export function Header({ activeView, onNavigate, onOpenIntake }: HeaderProps) {
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-surface/90 backdrop-blur-md border-b border-outline">
+    <header className="sticky top-0 z-40 bg-surface/90 backdrop-blur-md border-b border-outline no-print">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between gap-4 lg:gap-8">
         {/* Zone 1: Brand Wordmark */}
         <button

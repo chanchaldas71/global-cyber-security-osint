@@ -45,16 +45,49 @@ export interface ExternalPlatform {
   description: string;
 }
 
-export type CaseStatus = 'Active' | 'In Review' | 'Completed' | 'Archived';
-export type CasePriorityRisk = 'Low' | 'Moderate' | 'High' | 'Critical';
+export type CaseStatus =
+  | 'New'
+  | 'Active'
+  | 'Waiting'
+  | 'Review'
+  | 'Completed'
+  | 'Archived';
 
-export interface CaseFinding {
+export type CaseRisk = 'Low' | 'Medium' | 'High' | 'Critical';
+export type CasePriority = 'Low' | 'Normal' | 'High' | 'Urgent';
+
+export type EvidenceSourceType =
+  | 'Public Registry'
+  | 'WHOIS / DNS'
+  | 'Social Profile'
+  | 'Archived Snapshot'
+  | 'Court / Regulatory Docket'
+  | 'Media / Document'
+  | 'Other';
+
+export type EvidenceReliability =
+  | 'Primary / Official'
+  | 'Corroborated'
+  | 'Secondary / Unverified';
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  completed: boolean;
+  createdAt: string;
+}
+
+export interface EvidenceItem {
   id: string;
   title: string;
-  sourceRef: string;
-  summary: string;
-  verified: boolean;
-  timestamp: string;
+  sourceUrl: string;
+  sourceType: EvidenceSourceType;
+  dateObserved: string;
+  hash: string;
+  reliability: EvidenceReliability;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface CaseNote {
@@ -63,19 +96,60 @@ export interface CaseNote {
   timestamp: string;
 }
 
+export type ActivityCategory =
+  | 'case'
+  | 'status'
+  | 'checklist'
+  | 'evidence'
+  | 'note';
+
+export interface ActivityEvent {
+  id: string;
+  category: ActivityCategory;
+  message: string;
+  timestamp: string;
+}
+
 export interface InvestigationCase {
   id: string;
-  subjectLabel: string;
-  identifier: string;
-  serviceId: ServiceId;
-  serviceLabel: string;
-  region: string;
+  title: string;
+  clientRef: string;
+  category: ServiceId;
+  categoryLabel: string;
   status: CaseStatus;
-  priorityRisk: CasePriorityRisk;
-  objective: string;
-  initialNotes: string;
+  risk: CaseRisk;
+  priority: CasePriority;
+  region: string;
+  summary: string;
+  dueDate: string;
+  tags: string[];
   createdAt: string;
   updatedAt: string;
-  findings: CaseFinding[];
+  checklist: ChecklistItem[];
+  evidence: EvidenceItem[];
   notes: CaseNote[];
+  activity: ActivityEvent[];
+}
+
+export type DashboardSection =
+  | 'overview'
+  | 'cases'
+  | 'evidence'
+  | 'timeline'
+  | 'deadlines'
+  | 'reports';
+
+export type CaseSortOption =
+  | 'newest'
+  | 'oldest'
+  | 'dueDate'
+  | 'priority'
+  | 'risk'
+  | 'title';
+
+export interface WorkspaceBackupPayload {
+  schemaVersion: number;
+  exportedAt: string;
+  workspaceName: string;
+  cases: InvestigationCase[];
 }
