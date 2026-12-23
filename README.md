@@ -94,6 +94,11 @@ npm run preview
 npm run clean
 ```
 
+### Deployment (GitHub Pages)
+
+- **Live URL**: https://chanchaldas71.github.io/global-cyber-security-osint/
+- Automated deployment runs via GitHub Actions (`.github/workflows/deploy.yml`) on pushes to `main` (and manual `workflow_dispatch`), building `dist/` with Vite `base: '/global-cyber-security-osint/'`.
+
 ---
 
 ## Tech Stack
